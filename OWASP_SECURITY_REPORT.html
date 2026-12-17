@@ -391,6 +391,36 @@
       </div>
     </section>
 
+    <section class="panel" aria-labelledby="pentest-title">
+      <div class="section-heading">
+        <div>
+          <h2 id="pentest-title">Hasil E2E &amp; penetration test per role</h2>
+          <p class="section-desc">154 pemeriksaan pada localhost:8095 dengan akun Admin, Warehouse, Requester 1 dan Requester 2; semua lulus setelah 2 artefak pengujian diverifikasi ulang.</p>
+        </div>
+        <span class="result result-partial">Lulus, cakupan terbatas</span>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Area</th><th>Yang diuji</th><th>Hasil</th></tr></thead>
+          <tbody>
+            <tr><td>Autentikasi</td><td>Login 4 role, password salah, user tidak dikenal, validasi, profil per role</td><td>Lulus; tanpa enumerasi user</td></tr>
+            <tr><td>Brute force</td><td>25 login gagal beruntun</td><td>Lulus: 429 setelah batas 20/menit</td></tr>
+            <tr><td>Matriks role</td><td>10 endpoint × Admin/Warehouse/Requester/tanpa token</td><td>Lulus sesuai matriks akses; tanpa token 401</td></tr>
+            <tr><td>CRUD Admin &amp; validasi</td><td>Supplier, material, user; duplikat SKU, angka negatif, password pendek, role tidak valid</td><td>Lulus; role lain 403</td></tr>
+            <tr><td>Mass assignment &amp; eskalasi</td><td><code>stock</code>, <code>status</code>, <code>user_id</code>, <code>password</code>, <code>id</code>; ubah role via <code>/users</code></td><td>Lulus: field diabaikan / 403</td></tr>
+            <tr><td>IDOR</td><td>Requester 2 mengakses request Requester 1; Warehouse membaca request pending</td><td>Lulus: 404</td></tr>
+            <tr><td>Alur request &amp; stok</td><td>Buat, approve (reservasi), issue, reject; double decision/issue; stok tidak cukup; qty 0/negatif</td><td>Lulus (403/409/422 sesuai)</td></tr>
+            <tr><td>Upload &amp; download SDS</td><td>PDF valid, <code>.php</code>, PHP berkedok PDF, HTML, &gt;10 MB, nama traversal; akses per role</td><td>Lulus: hanya PDF asli; nama/path aman; storage non-publik</td></tr>
+            <tr><td>Laporan CSV</td><td>Akses per role, filter tidak valid, SQL di search, formula <code>=cmd</code></td><td>Lulus; formula diberi prefiks</td></tr>
+            <tr><td>Akun &amp; token</td><td>Deaktivasi, role berubah, logout, token palsu/<code>alg:none</code></td><td>Lulus: token dicabut / 401</td></tr>
+            <tr><td>Eksposur file &amp; method</td><td><code>.env</code>, <code>.git</code>, <code>vendor</code>, log, <code>artisan</code>, <code>phpinfo.php</code>, traversal, TRACE/PUT/DELETE, JSON rusak</td><td>Lulus: hanya fallback SPA / 405 / 404 tanpa stack trace</td></tr>
+            <tr><td>Header</td><td>CORS asing, <code>X-Powered-By</code>, <code>Cache-Control</code></td><td>Lulus; <code>Cache-Control</code> ganda dirapikan menjadi satu <code>no-store</code></td></tr>
+            <tr><td>Belum dijalankan</td><td><code>composer audit</code> dan PHPUnit (packagist tidak terjangkau dari container), uji UI browser per role, XSS dinamis, TLS/non-lokal</td><td>Masih terbuka</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
     <section class="panel" aria-labelledby="why-risk-title">
       <h2 id="why-risk-title">Mengapa masih ada risiko tersisa?</h2>
       <p class="section-desc">“Risiko tersisa” tidak berarti semua temuan belum diperbaiki. Ada batas teknis yang melekat, pekerjaan operasional pada instalasi yang sudah ada, dan kontrol yang belum diuji menyeluruh.</p>

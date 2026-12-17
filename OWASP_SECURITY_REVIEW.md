@@ -126,7 +126,36 @@ Tabel berikut merangkum akar masalah awal, dampak, perubahan remediasi, cara ver
 | 8 | 🟡 Medium · Confidence 9/10 · A04 Insecure Design · **remediated and verified on local stack** | [CismController.php](backend/app/Http/Controllers/CismController.php) (`update`, `destroy`). | Admin dapat menghapus/menonaktifkan akun sendiri atau admin aktif terakhir; penghapusan user tidak mencabut token. | Lockout administrasi permanen; salah klik/penyalahgunaan membuat sistem tak terkelola. | Larangan hapus diri sendiri, larangan menghapus/mendemosi/menonaktifkan admin aktif terakhir, token dicabut saat user dihapus. | Admin tunggal: `DELETE /api/users/1` dan `PUT {active:false}` ditolak 422. | Admin lain tetap bisa menurunkan admin lain; perlu proses persetujuan bila dibutuhkan. |
 | 9 | ⚪ Low · Confidence 8/10 · A03 Injection (CSV/formula) · **remediated; export normal verified** | [CismController.php](backend/app/Http/Controllers/CismController.php) (`report`). | Ekspor CSV menulis nilai mentah; nama material berawalan `=`, `+`, `-`, `@` dapat dieksekusi sebagai formula saat dibuka di Excel. | Eksekusi formula/eksfiltrasi data di workstation pengguna yang membuka CSV. | Sel berawalan karakter formula diberi prefiks `'`. | Ekspor inventory tetap valid (header & baris normal). Uji payload formula belum dijalankan. | Perilaku di berbagai aplikasi spreadsheet belum diuji. |
 
-> **Re-check kedua (OWASP Top 10:2021):** A01–A10 ditinjau ulang terhadap kode `CismController` dan stack berjalan; temuan 6–9 ditambahkan dan diperbaiki. Belum dijalankan: `composer audit`, feature tests PHPUnit, uji upload dengan file berbahaya, dan matriks role penuh. Password akun demo (`CismDemo!2026`) bersifat publik—aktifkan seed hanya di lokal.
+> **Re-check kedua (OWASP Top 10:2021):** A01–A10 ditinjau ulang terhadap kode `CismController` dan stack berjalan; temuan 6–9 ditambahkan dan diperbaiki. Password akun demo (`CismDemo!2026`) bersifat publik—aktifkan seed hanya di lokal.
+
+### 5.1 Hasil pengujian end-to-end & penetration test per role (stack lokal)
+
+Dijalankan terhadap `http://localhost:8095` dengan 4 akun demo (Admin, Warehouse, Requester 1, Requester 2) memakai script otomatis: **154 pemeriksaan, 154 lulus setelah verifikasi ulang** (2 gagal awal merupakan artefak pengujian, lihat catatan). Data uji dibuat lalu dihapus; tidak ada payload destruktif terhadap data bisnis.
+
+| Area | Yang diuji | Hasil |
+|---|---|---|
+| Autentikasi | Login 4 role, password salah, user tidak dikenal (pesan sama, tanpa enumerasi), validasi input, profil per role | Lulus |
+| Rate limit (brute force) | 25 login gagal beruntun | Lulus: 429 setelah batas 20/menit terlewati |
+| Matriks role (GET 10 endpoint × Admin/Warehouse/Requester/unauth) | Dashboard, materials, suppliers, users, audit_logs, movements, documents, requests, reports | Lulus: sesuai matriks (Admin: dashboard/suppliers/users/audit; Warehouse: movements/documents/reports; Requester: hanya materials & request sendiri; tanpa token = 401) |
+| Admin CRUD | Supplier, material, user: create/update/delete, validasi (duplikat SKU, reorder negatif, password pendek, role tidak valid), role lain ditolak 403 | Lulus |
+| Mass assignment | `stock` pada material, `status`/`user_id` pada request, `password` pada update user, `id` pada supplier | Lulus: field diabaikan |
+| Privilege escalation | Requester/Warehouse mengubah role atau membuat admin via `/users` | Lulus: 403 |
+| IDOR | Requester 2 membaca/daftar request Requester 1; Warehouse membaca request pending | Lulus: 404 / tidak muncul |
+| Alur request | Buat → approve (reservasi stok) → issue (stok berkurang, movement tercatat) → reject; double decision/double issue; approve tanpa stok; issue oleh role salah | Lulus (409/422/403 sesuai) |
+| Stok & validasi | Movement qty 0/negatif/tipe salah, out melebihi stok tersedia | Lulus: 422 |
+| Upload SDS | PDF valid, `.php`, PHP berkedok `.pdf`, `.html`, >10 MB, nama `../../evil.pdf`; Admin/Requester ditolak | Lulus: hanya PDF asli diterima, nama/path aman, penyimpanan non-publik |
+| Download/hapus dokumen | Per role, tanpa token, ID tidak ada, setelah dihapus | Lulus |
+| Laporan CSV | Admin/Warehouse OK, Requester 403, filter tanggal tidak valid, search berisi SQL, formula `=cmd` | Lulus: diberi prefiks `'` |
+| Akun & token | Deaktivasi mencabut token, user nonaktif tidak bisa login, role berubah langsung berlaku, logout mencabut token, token lain tidak terpengaruh | Lulus |
+| Token palsu | `abc`, token salah format, JWT `alg:none`, token kosong | Lulus: 401 |
+| Audit log | Event tercatat; tidak memuat password/token | Lulus |
+| Eksposur file | `/.env`, `/.git/config`, `/vendor`, `/storage/logs/laravel.log`, `/artisan`, `/docker-compose.yml`, `phpinfo.php`, path traversal `..` | Lulus: hanya fallback halaman SPA, tanpa isi sensitif |
+| HTTP method & error | TRACE/PUT/DELETE pada root, route tidak ada, JSON rusak | Lulus: 405/404/422 tanpa stack trace |
+| Header | CORS asing, `X-Powered-By`, `Cache-Control` | Lulus setelah perbaikan; header `Cache-Control` ganda dirapikan menjadi satu `no-store` di Nginx |
+
+**Catatan hasil awal:** 2 pemeriksaan gagal pada run pertama: (1) `Cache-Control` muncul ganda (`no-cache, private` dan `no-store`) — diperbaiki dengan `proxy_hide_header Cache-Control` di [nginx.conf](frontend/nginx.conf) dan diverifikasi menjadi satu `no-store`; (2) uji rate limit tidak memicu 429 karena script lambat sehingga 25 percobaan tersebar >1 menit — diverifikasi ulang dengan curl: 429 muncul setelah batas.
+
+**Belum dapat dijalankan:** `composer audit` (container tidak dapat menjangkau packagist.org — timeout), PHPUnit feature tests (butuh `composer install` dengan dev dependencies, juga memerlukan akses packagist), uji frontend di browser per role (menu, tombol aksi) dan XSS dinamis, serta uji TLS/non-lokal. Route lab (`/reports/inventory/preview`, `/admin/fixtures/reset`) merespons karena `CISM_LAB_ENABLED=true` pada `.env` lokal; pada template default route ini 404.
 
 ### Mengapa masih ada risiko yang tersisa?
 
